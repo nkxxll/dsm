@@ -90,7 +90,8 @@ void add_number_literal(CompilerContext &context, const AstNode &root) {
     return;
   }
   auto value = num->value;
-  auto const_index = context.chunk.add_constant(VmValue::number(value));
+  auto const_index =
+      context.chunk.add_constant(BytecodeConstant::number(value));
   context.chunk.emit(OpCode::PushConstant, BytecodeSourceLocation(root),
                      const_index);
 }
@@ -114,7 +115,7 @@ void add_string_literal(CompilerContext &context, const AstNode &root) {
   }
   auto value = str->value;
   auto const_index =
-      context.chunk.add_constant(VmValue::string(std::string(value)));
+      context.chunk.add_constant(BytecodeConstant::string(std::string(value)));
   context.chunk.emit(OpCode::PushConstant, BytecodeSourceLocation(root),
                      const_index);
 }
@@ -127,7 +128,8 @@ void add_bool_literal(CompilerContext &context, const AstNode &root) {
     return;
   }
   auto value = boolean->value;
-  auto const_index = context.chunk.add_constant(VmValue::boolean(value));
+  auto const_index =
+      context.chunk.add_constant(BytecodeConstant::boolean(value));
   context.chunk.emit(OpCode::PushConstant, BytecodeSourceLocation(root),
                      const_index);
 }

@@ -475,13 +475,13 @@ TEST(ParserTest, ParsesIfStatement) {
   EXPECT_EQ(if_statement->line, 1u);
   EXPECT_EQ(if_statement->column, 1u);
 
-  auto *condition = dynamic_cast<BooleanLiteral *>(
-      if_statement->if_else[0].first.get());
+  auto *condition =
+      dynamic_cast<BooleanLiteral *>(if_statement->if_else[0].first.get());
   ASSERT_NE(condition, nullptr);
   EXPECT_TRUE(condition->value);
 
-  auto *block = dynamic_cast<StatementBlock *>(
-      if_statement->if_else[0].second.get());
+  auto *block =
+      dynamic_cast<StatementBlock *>(if_statement->if_else[0].second.get());
   ASSERT_NE(block, nullptr);
   ASSERT_EQ(block->block.size(), 1u);
   EXPECT_EQ(block->block[0]->tag, AstTag::WriteStatement);
@@ -495,18 +495,18 @@ TEST(ParserTest, ParsesIfElseifElseStatement) {
   auto *if_statement = expect_if_statement(node.get(), 2, true);
   ASSERT_NE(if_statement, nullptr);
 
-  auto *first_condition = dynamic_cast<BooleanLiteral *>(
-      if_statement->if_else[0].first.get());
+  auto *first_condition =
+      dynamic_cast<BooleanLiteral *>(if_statement->if_else[0].first.get());
   ASSERT_NE(first_condition, nullptr);
   EXPECT_FALSE(first_condition->value);
 
-  auto *second_condition = dynamic_cast<BooleanLiteral *>(
-      if_statement->if_else[1].first.get());
+  auto *second_condition =
+      dynamic_cast<BooleanLiteral *>(if_statement->if_else[1].first.get());
   ASSERT_NE(second_condition, nullptr);
   EXPECT_TRUE(second_condition->value);
 
-  auto *else_block = dynamic_cast<StatementBlock *>(
-      if_statement->else_statement->get());
+  auto *else_block =
+      dynamic_cast<StatementBlock *>(if_statement->else_statement->get());
   ASSERT_NE(else_block, nullptr);
   ASSERT_EQ(else_block->block.size(), 1u);
   EXPECT_EQ(else_block->block[0]->tag, AstTag::WriteStatement);
@@ -698,7 +698,8 @@ TEST(VmTest, StoreGlobalPopsStackValueIntoGlobals) {
   ASSERT_EQ(result.program.main.instructions[1].op, OpCode::StoreGlobal);
 
   auto vm = make_vm(result.program);
-  vm.stack.push_back(result.program.main.constants[0]);
+  vm.stack.push_back(
+      vm_materialize_constant(vm, result.program.main.constants[0]));
 
   auto store_result = vm_store_global(vm, result.program.main,
                                       result.program.main.instructions[1]);
@@ -852,8 +853,7 @@ TEST(VmTest, RunsTypePredicateBuiltins) {
 }
 
 TEST(VmTest, RunsIfStatement) {
-  std::string input =
-      "IF true { write(1); }";
+  std::string input = "IF true { write(1); }";
   auto result = compile_test_statement_block(input);
   ASSERT_TRUE(result.ok());
 
@@ -1010,37 +1010,34 @@ TEST(InterpreterTest, InterpretsFunctionDefinitionAndCall) {
 TEST(InterpreterTest, InterpretsFunctionDefinitionFollowedByCallStatements) {
   Environment env;
 
-  std::string input =
-      "hello_world :: (name) {\n"
-      "    write(\"Hello World\");\n"
-      "    write(name);\n"
-      "}\n"
-      "\n"
-      "hello_world(\"tom\");\n"
-      "hello_world(\"jane\");\n"
-      "hello_world(\"carmen\");\n";
+  std::string input = "hello_world :: (name) {\n"
+                      "    write(\"Hello World\");\n"
+                      "    write(name);\n"
+                      "}\n"
+                      "\n"
+                      "hello_world(\"tom\");\n"
+                      "hello_world(\"jane\");\n"
+                      "hello_world(\"carmen\");\n";
   testing::internal::CaptureStdout();
   auto result = eval(env, parse_test_statement_block(input));
 
   ASSERT_NE(result, nullptr);
   EXPECT_EQ(result->tag, ValueTag::Unit);
-  EXPECT_EQ(testing::internal::GetCapturedStdout(),
-            "Hello World\n"
-            "tom\n"
-            "Hello World\n"
-            "jane\n"
-            "Hello World\n"
-            "carmen\n");
+  EXPECT_EQ(testing::internal::GetCapturedStdout(), "Hello World\n"
+                                                    "tom\n"
+                                                    "Hello World\n"
+                                                    "jane\n"
+                                                    "Hello World\n"
+                                                    "carmen\n");
 }
 
 TEST(InterpreterTest, FunctionCallArgCountMustMatchDefinition) {
   Environment env;
 
-  std::string input =
-      "arity_mismatch :: (a, b) {\n"
-      "return a;\n"
-      "};\n"
-      "write(arity_mismatch(1));";
+  std::string input = "arity_mismatch :: (a, b) {\n"
+                      "return a;\n"
+                      "};\n"
+                      "write(arity_mismatch(1));";
 
   try {
     eval(env, parse_test_statement_block(input));
@@ -1067,27 +1064,26 @@ TEST(InterpreterTest, FunctionDefinitionsCurrentlyUseOnlyArgsAndLocals) {
       "};\n"
       "write(function_env_args_and_locals(123));";
   testing::internal::CaptureStdout();
-  auto function_result = eval(env, parse_test_statement_block(uses_args_and_locals));
+  auto function_result =
+      eval(env, parse_test_statement_block(uses_args_and_locals));
   ASSERT_NE(function_result, nullptr);
   EXPECT_EQ(function_result->tag, ValueTag::Unit);
   EXPECT_EQ(testing::internal::GetCapturedStdout(), "123\n");
 
-  std::string cannot_read_outer =
-      "outer_value := 7;\n"
-      "function_env_no_capture :: () {\n"
-      "return outer_value;\n"
-      "};\n"
-      "write(function_env_no_capture());";
+  std::string cannot_read_outer = "outer_value := 7;\n"
+                                  "function_env_no_capture :: () {\n"
+                                  "return outer_value;\n"
+                                  "};\n"
+                                  "write(function_env_no_capture());";
   EXPECT_THROW(eval(env, parse_test_statement_block(cannot_read_outer)),
                RuntimeError);
 
-  std::string local_does_not_leak =
-      "function_env_hidden_local :: () {\n"
-      "hidden_local := 42;\n"
-      "return hidden_local;\n"
-      "};\n"
-      "write(function_env_hidden_local());\n"
-      "write(hidden_local);";
+  std::string local_does_not_leak = "function_env_hidden_local :: () {\n"
+                                    "hidden_local := 42;\n"
+                                    "return hidden_local;\n"
+                                    "};\n"
+                                    "write(function_env_hidden_local());\n"
+                                    "write(hidden_local);";
   testing::internal::CaptureStdout();
   EXPECT_THROW(eval(env, parse_test_statement_block(local_does_not_leak)),
                RuntimeError);

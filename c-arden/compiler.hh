@@ -1,10 +1,10 @@
 #pragma once
 
 #include "parser.hh"
+#include "value.hh"
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -20,48 +20,35 @@ struct BytecodeSourceLocation {
       : line(node.line), column(node.column) {}
 };
 
-enum class VmValueTag {
+enum class BytecodeConstantTag {
   Number,
   String,
   Bool,
-  List,
   Unit,
 };
 
-struct VmList;
-using VmListPtr = std::shared_ptr<VmList>;
+struct BytecodeConstant {
+  BytecodeConstantTag tag;
+  std::variant<std::monostate, double, std::string, bool> data;
 
-struct VmValue {
-  VmValueTag tag;
-  std::variant<std::monostate, double, std::string, bool, VmListPtr> data;
-
-  static VmValue number(double value) {
-    return VmValue{.tag = VmValueTag::Number, .data = value};
+  static BytecodeConstant number(double value) {
+    return BytecodeConstant{.tag = BytecodeConstantTag::Number, .data = value};
   }
 
-  static VmValue string(std::string value) {
-    return VmValue{.tag = VmValueTag::String, .data = std::move(value)};
+  static BytecodeConstant string(std::string value) {
+    return BytecodeConstant{.tag = BytecodeConstantTag::String,
+                            .data = std::move(value)};
   }
 
-  static VmValue boolean(bool value) {
-    return VmValue{.tag = VmValueTag::Bool, .data = value};
+  static BytecodeConstant boolean(bool value) {
+    return BytecodeConstant{.tag = BytecodeConstantTag::Bool, .data = value};
   }
 
-  static VmValue list(std::vector<VmValue> items);
-
-  static VmValue unit() {
-    return VmValue{.tag = VmValueTag::Unit, .data = std::monostate{}};
+  static BytecodeConstant unit() {
+    return BytecodeConstant{.tag = BytecodeConstantTag::Unit,
+                            .data = std::monostate{}};
   }
 };
-
-struct VmList {
-  std::vector<VmValue> items;
-};
-
-inline VmValue VmValue::list(std::vector<VmValue> items) {
-  return VmValue{.tag = VmValueTag::List,
-                 .data = std::make_shared<VmList>(VmList{std::move(items)})};
-}
 
 using ConstantIndex = std::uint32_t;
 using NameIndex = std::uint32_t;
@@ -108,10 +95,10 @@ struct Instruction {
 
 struct Chunk {
   std::vector<Instruction> instructions;
-  std::vector<VmValue> constants;
+  std::vector<BytecodeConstant> constants;
   std::vector<std::string> names;
 
-  ConstantIndex add_constant(VmValue value) {
+  ConstantIndex add_constant(BytecodeConstant value) {
     constants.push_back(std::move(value));
     return static_cast<ConstantIndex>(constants.size() - 1);
   }

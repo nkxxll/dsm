@@ -6,10 +6,9 @@
 #include <iostream>
 #include <optional>
 #include <sstream>
+#include <string>
 #include <utility>
 #include <variant>
-
-namespace {
 
 VmResult vm_wrong_arity(const char *name, std::size_t expected,
                         std::size_t actual, BytecodeSourceLocation location) {
@@ -19,50 +18,59 @@ VmResult vm_wrong_arity(const char *name, std::size_t expected,
                   location);
 }
 
-void vm_write_type(const VmValue &value) {
+std::string vm_write_list(Vm &vm, const ListObj &list) {
+  std::ostringstream out;
+  out << "[";
+  for (std::size_t i = 0; i < list.length; i++) {
+    if (i != 0) {
+      std::cout << ", ";
+    }
+    out << vm_write_type(vm, list.items()[i]);
+  }
+  out << "]";
+  return out.str();
+}
+
+std::string vm_write_type(Vm &vm, const VmValue &value) {
+  std::ostringstream out;
   switch (value.tag) {
   case VmValueTag::Number:
-    std::cout << std::get<double>(value.data);
+    out << std::get<double>(value.data);
     break;
-  case VmValueTag::String:
-    std::cout << std::get<std::string>(value.data);
+  case VmValueTag::String: {
+    auto *string = as_obj<StringObj>(vm.gc, std::get<ObjRef>(value.data));
+    out.write(string->chars(), string->length);
     break;
+  }
   case VmValueTag::Unit:
-    std::cout << "Unit";
+    out << "Unit";
     break;
   case VmValueTag::Bool:
-    std::cout << (std::get<bool>(value.data) ? "true" : "false");
+    out << (std::get<bool>(value.data) ? "true" : "false");
     break;
-  case VmValueTag::List:
-    std::cout << "unknown";
+  case VmValueTag::List: {
+    auto *list = as_obj<ListObj>(vm.gc, std::get<ObjRef>(value.data));
+    vm_write_list(vm, *list);
     break;
   }
+  }
+  return out.str();
 }
 
-VmResult vm_write_value(const VmValue &value, std::optional<std::size_t> line) {
+VmResult vm_write_value(Vm &vm, const VmValue &value,
+                        std::optional<std::size_t> line) {
+  std::ostringstream out;
   if (line.has_value()) {
-    std::cout << "Line " << *line << ": ";
+    out << "Line " << *line << ": ";
   }
 
-  if (value.tag == VmValueTag::List) {
-    const auto &items = std::get<VmListPtr>(value.data)->items;
-    std::cout << "[";
-    for (std::size_t i = 0; i < items.size(); i++) {
-      if (i != 0) {
-        std::cout << ", ";
-      }
-      vm_write_type(items[i]);
-    }
-    std::cout << "]";
-  } else {
-    vm_write_type(value);
-  }
+  out << vm_write_type(vm, value);
 
-  std::cout << std::endl;
+  out << std::endl;
+
+  std::cout << out.str();
   return vm_success(VmValue::unit());
 }
-
-} // namespace
 
 Vm make_vm(const BytecodeProgram &program) {
   return make_vm(program, {}, make_default_vm_builtins());
@@ -73,24 +81,24 @@ VmBuiltins make_default_vm_builtins() {
       VmBuiltin{.name = "write",
                 .arity = 1,
                 .function =
-                    [](Vm &, std::span<const VmValue> args,
+                    [](Vm &vm, std::span<const VmValue> args,
                        BytecodeSourceLocation location) {
                       if (args.size() != 1) {
                         return vm_wrong_arity("write", 1, args.size(),
                                               location);
                       }
-                      return vm_write_value(args.front(), std::nullopt);
+                      return vm_write_value(vm, args.front(), std::nullopt);
                     }},
       VmBuiltin{.name = "trace",
                 .arity = 1,
                 .function =
-                    [](Vm &, std::span<const VmValue> args,
+                    [](Vm &vm, std::span<const VmValue> args,
                        BytecodeSourceLocation location) {
                       if (args.size() != 1) {
                         return vm_wrong_arity("trace", 1, args.size(),
                                               location);
                       }
-                      return vm_write_value(args.front(), location.line);
+                      return vm_write_value(vm, args.front(), location.line);
                     }},
       VmBuiltin{.name = "is_number",
                 .arity = 1,
@@ -122,11 +130,29 @@ VmBuiltins make_default_vm_builtins() {
 Vm make_vm(const BytecodeProgram &program, VmGlobals globals,
            VmBuiltins builtins) {
   return Vm{.program = &program,
+            .gc = make_garbage_collector(),
             .stack = {},
             .frames = {},
             .globals = std::move(globals),
             .functions = program.functions,
             .builtins = std::move(builtins)};
+}
+
+VmValue vm_materialize_constant(Vm &vm, const BytecodeConstant &constant) {
+  switch (constant.tag) {
+  case BytecodeConstantTag::Number:
+    return VmValue::number(std::get<double>(constant.data));
+  case BytecodeConstantTag::String: {
+    auto ref = allocate_string(vm.gc, std::get<std::string>(constant.data));
+    return VmValue::string(ref);
+  }
+  case BytecodeConstantTag::Bool:
+    return VmValue::boolean(std::get<bool>(constant.data));
+  case BytecodeConstantTag::Unit:
+    return VmValue::unit();
+  }
+
+  return VmValue::unit();
 }
 
 VmResult type_error(std::string type_string_expected,
@@ -373,9 +399,21 @@ VmResult vm_make_list(Vm &vm, const Instruction &instruction) {
   }
 
   auto first = std::prev(vm.stack.end(), item_count);
-  std::vector<VmValue> items(first, vm.stack.end());
+  ObjRef ref = allocate_list(vm.gc, item_count);
+  if (ref == NULL_OBJ_REF) {
+    return VmResult{.value = std::nullopt,
+                    .errors = {{.message = "out of memory on list creation",
+                                .location = instruction.location}}};
+  }
+
+  auto *list = as_obj<ListObj>(vm.gc, ref);
+  for (uint32_t i = 0; i < item_count; i++) {
+    list->items()[i] = *(first + i);
+  }
+  list->length = item_count;
+
   vm.stack.erase(first, vm.stack.end());
-  vm.stack.push_back(VmValue::list(std::move(items)));
+  vm.stack.push_back(VmValue::list(ref));
   return VmResult{.value = std::nullopt, .errors = {}};
 }
 
@@ -433,7 +471,7 @@ VmResult run(Vm &vm) {
     switch (instruction.op) {
     case OpCode::PushConstant: {
       auto const_value = constants[instruction.operand];
-      stack.push_back(const_value);
+      stack.push_back(vm_materialize_constant(vm, const_value));
       break;
     }
     case OpCode::PushUnit: {
@@ -648,37 +686,6 @@ bool vm_is_truthy(const VmValue &value) {
     return false;
   }
   return true;
-}
-
-std::string vm_value_to_string(const VmValue &value) {
-  std::ostringstream out;
-  switch (value.tag) {
-  case VmValueTag::Number:
-    out << std::get<double>(value.data);
-    break;
-  case VmValueTag::String:
-    out << std::get<std::string>(value.data);
-    break;
-  case VmValueTag::Bool:
-    out << (std::get<bool>(value.data) ? "true" : "false");
-    break;
-  case VmValueTag::Unit:
-    out << "Unit";
-    break;
-  case VmValueTag::List: {
-    const auto &items = std::get<VmListPtr>(value.data)->items;
-    out << "[";
-    for (std::size_t i = 0; i < items.size(); i++) {
-      if (i != 0) {
-        out << ", ";
-      }
-      out << vm_value_to_string(items[i]);
-    }
-    out << "]";
-    break;
-  }
-  }
-  return out.str();
 }
 
 VmResult vm_error(std::string message, BytecodeSourceLocation location) {

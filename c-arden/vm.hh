@@ -1,6 +1,7 @@
 #pragma once
 
 #include "compiler.hh"
+#include "garbage.hh"
 
 #include <cstddef>
 #include <functional>
@@ -45,6 +46,7 @@ struct VmCallFrame {
 
 struct Vm {
   const BytecodeProgram *program;
+  GarbageCollectionContext gc;
   std::vector<VmValue> stack;
   std::vector<VmCallFrame> frames;
   VmGlobals globals;
@@ -74,11 +76,12 @@ VmResult execute_instruction(Vm &vm, const Chunk &chunk,
 
 VmResult vm_push_constant(Vm &vm, const Chunk &chunk,
                           const Instruction &instruction);
+VmValue vm_materialize_constant(Vm &vm, const BytecodeConstant &constant);
 VmResult vm_push_unit(Vm &vm, const Instruction &instruction);
 VmResult vm_load_local(Vm &vm, const Chunk &chunk,
-                        const Instruction &instruction);
+                       const Instruction &instruction);
 VmResult vm_store_local(Vm &vm, const Chunk &chunk,
-                         const Instruction &instruction);
+                        const Instruction &instruction);
 VmResult vm_load_global(Vm &vm, const Chunk &chunk,
                         const Instruction &instruction);
 VmResult vm_store_global(Vm &vm, const Chunk &chunk,
@@ -98,3 +101,4 @@ VmResult vm_call_builtin(Vm &vm, const Chunk &chunk,
 VmResult vm_call_function(Vm &vm, const Instruction &instruction, int pc);
 VmResult vm_pop(Vm &vm, const Instruction &instruction);
 VmResult vm_return(Vm &vm, const Instruction &instruction);
+std::string vm_write_type(Vm &vm, const VmValue &value);
