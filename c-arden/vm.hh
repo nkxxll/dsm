@@ -64,20 +64,11 @@ VmResult run_program(const BytecodeProgram &program);
 VmResult run_program(const BytecodeProgram &program, VmGlobals globals,
                      VmBuiltins builtins);
 
-bool vm_is_truthy(const VmValue &value);
-std::string vm_value_to_string(const VmValue &value);
-
 VmResult vm_error(std::string message, BytecodeSourceLocation location);
 VmResult vm_success(VmValue value);
 
-VmResult execute_chunk(Vm &vm, const Chunk &chunk);
-VmResult execute_instruction(Vm &vm, const Chunk &chunk,
-                             const Instruction &instruction);
-
-VmResult vm_push_constant(Vm &vm, const Chunk &chunk,
-                          const Instruction &instruction);
-VmValue vm_materialize_constant(Vm &vm, const BytecodeConstant &constant);
-VmResult vm_push_unit(Vm &vm, const Instruction &instruction);
+std::optional<VmValue> vm_materialize_constant(
+    Vm &vm, const BytecodeConstant &constant);
 VmResult vm_load_local(Vm &vm, const Chunk &chunk,
                        const Instruction &instruction);
 VmResult vm_store_local(Vm &vm, const Chunk &chunk,
@@ -99,6 +90,4 @@ VmResult vm_make_list(Vm &vm, const Instruction &instruction);
 VmResult vm_call_builtin(Vm &vm, const Chunk &chunk,
                          const Instruction &instruction);
 VmResult vm_call_function(Vm &vm, const Instruction &instruction, int pc);
-VmResult vm_pop(Vm &vm, const Instruction &instruction);
-VmResult vm_return(Vm &vm, const Instruction &instruction);
 std::string vm_write_type(Vm &vm, const VmValue &value);

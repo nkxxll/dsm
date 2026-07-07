@@ -23,7 +23,7 @@ std::string vm_write_list(Vm &vm, const ListObj &list) {
   out << "[";
   for (std::size_t i = 0; i < list.length; i++) {
     if (i != 0) {
-      std::cout << ", ";
+      out << ", ";
     }
     out << vm_write_type(vm, list.items()[i]);
   }
@@ -50,7 +50,7 @@ std::string vm_write_type(Vm &vm, const VmValue &value) {
     break;
   case VmValueTag::List: {
     auto *list = as_obj<ListObj>(vm.gc, std::get<ObjRef>(value.data));
-    vm_write_list(vm, *list);
+    out << vm_write_list(vm, *list);
     break;
   }
   }
@@ -138,13 +138,17 @@ Vm make_vm(const BytecodeProgram &program, VmGlobals globals,
             .builtins = std::move(builtins)};
 }
 
-VmValue vm_materialize_constant(Vm &vm, const BytecodeConstant &constant) {
+std::optional<VmValue> vm_materialize_constant(
+    Vm &vm, const BytecodeConstant &constant) {
   switch (constant.tag) {
   case BytecodeConstantTag::Number:
     return VmValue::number(std::get<double>(constant.data));
   case BytecodeConstantTag::String: {
     auto ref = allocate_string(vm.gc, std::get<std::string>(constant.data));
-    return VmValue::string(ref);
+    if (!ref.has_value()) {
+      return std::nullopt;
+    }
+    return VmValue::string(*ref);
   }
   case BytecodeConstantTag::Bool:
     return VmValue::boolean(std::get<bool>(constant.data));
@@ -399,21 +403,21 @@ VmResult vm_make_list(Vm &vm, const Instruction &instruction) {
   }
 
   auto first = std::prev(vm.stack.end(), item_count);
-  ObjRef ref = allocate_list(vm.gc, item_count);
-  if (ref == NULL_OBJ_REF) {
+  auto ref = allocate_list(vm.gc, item_count);
+  if (!ref.has_value()) {
     return VmResult{.value = std::nullopt,
                     .errors = {{.message = "out of memory on list creation",
                                 .location = instruction.location}}};
   }
 
-  auto *list = as_obj<ListObj>(vm.gc, ref);
+  auto *list = as_obj<ListObj>(vm.gc, *ref);
   for (uint32_t i = 0; i < item_count; i++) {
     list->items()[i] = *(first + i);
   }
   list->length = item_count;
 
   vm.stack.erase(first, vm.stack.end());
-  vm.stack.push_back(VmValue::list(ref));
+  vm.stack.push_back(VmValue::list(*ref));
   return VmResult{.value = std::nullopt, .errors = {}};
 }
 
@@ -455,6 +459,8 @@ VmResult vm_call_builtin(Vm &vm, const Chunk &,
 }
 
 VmResult run(Vm &vm) {
+  set_garbage_collector_roots(vm.gc, vm.stack, vm.globals);
+
   size_t pc = 0;
   const Chunk *chunk = &vm.program->main;
   auto &stack = vm.stack;
@@ -471,7 +477,11 @@ VmResult run(Vm &vm) {
     switch (instruction.op) {
     case OpCode::PushConstant: {
       auto const_value = constants[instruction.operand];
-      stack.push_back(vm_materialize_constant(vm, const_value));
+      auto value = vm_materialize_constant(vm, const_value);
+      if (!value.has_value()) {
+        return vm_error("out of memory on string creation", instruction.location);
+      }
+      stack.push_back(*value);
       break;
     }
     case OpCode::PushUnit: {

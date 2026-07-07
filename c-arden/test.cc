@@ -91,6 +91,10 @@ static AstNodePtr parse_test_statement(std::string &input) {
   return parse_statement(parser);
 }
 
+static std::string_view gc_string_value(StringObj *string) {
+  return std::string_view(string->chars(), string->length);
+}
+
 static NumberLiteral *expect_number(AstNode *node, double value) {
   EXPECT_EQ(node->tag, AstTag::NumberLiteral);
   auto *number = dynamic_cast<NumberLiteral *>(node);
@@ -662,6 +666,88 @@ TEST(VmTest, MakeVmReferencesProgramFunctions) {
   EXPECT_EQ(vm.functions[0].chunk.instructions[2].op, OpCode::Add);
 }
 
+TEST(GarbageTest, GrowsHeapAfterCollectionWhenMoreSpaceIsNeeded) {
+  auto gc = make_garbage_collector(64);
+  std::vector<VmValue> stack;
+  std::unordered_map<std::string, VmValue> globals;
+  set_garbage_collector_roots(gc, stack, globals);
+
+  auto initial_capacity = gc.capacity;
+  auto root = allocate_string(gc, "root");
+  ASSERT_TRUE(root.has_value());
+  stack.push_back(VmValue::string(*root));
+
+  std::string large(initial_capacity, 'x');
+  auto large_ref = allocate_string(gc, large);
+
+  ASSERT_TRUE(large_ref.has_value());
+  EXPECT_GT(gc.capacity, initial_capacity);
+
+  auto *root_string =
+      as_obj<StringObj>(gc, std::get<ObjRef>(stack.front().data));
+  EXPECT_EQ(gc_string_value(root_string), "root");
+
+  auto *large_string = as_obj<StringObj>(gc, *large_ref);
+  EXPECT_EQ(gc_string_value(large_string), large);
+}
+
+TEST(GarbageTest, UpdatesNestedListReferencesDuringCollection) {
+  auto gc = make_garbage_collector(96);
+  std::vector<VmValue> stack;
+  std::unordered_map<std::string, VmValue> globals;
+  set_garbage_collector_roots(gc, stack, globals);
+
+  auto child = allocate_string(gc, "child");
+  ASSERT_TRUE(child.has_value());
+  auto list_ref = allocate_list(gc, 1);
+  ASSERT_TRUE(list_ref.has_value());
+
+  auto *list = as_obj<ListObj>(gc, *list_ref);
+  list->items()[0] = VmValue::string(*child);
+  list->length = 1;
+  stack.push_back(VmValue::list(*list_ref));
+
+  std::string large(gc.capacity, 'y');
+  auto large_ref = allocate_string(gc, large);
+  ASSERT_TRUE(large_ref.has_value());
+
+  auto *moved_list =
+      as_obj<ListObj>(gc, std::get<ObjRef>(stack.front().data));
+  ASSERT_EQ(moved_list->length, 1u);
+  ASSERT_EQ(moved_list->items()[0].tag, VmValueTag::String);
+
+  auto *moved_child =
+      as_obj<StringObj>(gc, std::get<ObjRef>(moved_list->items()[0].data));
+  EXPECT_EQ(gc_string_value(moved_child), "child");
+
+  auto *large_string = as_obj<StringObj>(gc, *large_ref);
+  EXPECT_EQ(gc_string_value(large_string), large);
+}
+
+TEST(GarbageTest, ShrinksHeapWhenLiveDataUsesLessThanAQuarter) {
+  auto gc = make_garbage_collector(64);
+  std::vector<VmValue> stack;
+  std::unordered_map<std::string, VmValue> globals;
+  set_garbage_collector_roots(gc, stack, globals);
+
+  auto root = allocate_string(gc, "root");
+  ASSERT_TRUE(root.has_value());
+  stack.push_back(VmValue::string(*root));
+
+  auto large_ref = allocate_string(gc, std::string(200, 'x'));
+  ASSERT_TRUE(large_ref.has_value());
+  ASSERT_GT(gc.capacity, 64u);
+
+  collect_garbage(gc);
+
+  ASSERT_GT(gc.end_ptr, 0u);
+  EXPECT_EQ(gc.capacity, gc.end_ptr * 2);
+
+  auto *root_string =
+      as_obj<StringObj>(gc, std::get<ObjRef>(stack.front().data));
+  EXPECT_EQ(gc_string_value(root_string), "root");
+}
+
 TEST(VmTest, MakeVmUsesInitialGlobalsAndBuiltins) {
   std::string input = "1";
   auto result = compile_test_expr(input);
@@ -698,8 +784,9 @@ TEST(VmTest, StoreGlobalPopsStackValueIntoGlobals) {
   ASSERT_EQ(result.program.main.instructions[1].op, OpCode::StoreGlobal);
 
   auto vm = make_vm(result.program);
-  vm.stack.push_back(
-      vm_materialize_constant(vm, result.program.main.constants[0]));
+  auto value = vm_materialize_constant(vm, result.program.main.constants[0]);
+  ASSERT_TRUE(value.has_value());
+  vm.stack.push_back(*value);
 
   auto store_result = vm_store_global(vm, result.program.main,
                                       result.program.main.instructions[1]);
