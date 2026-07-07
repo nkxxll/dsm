@@ -14,8 +14,7 @@ size_t align_up(size_t value, size_t alignment) {
 
 bool is_object_value(const VmValue &value) {
   return (value.tag == VmValueTag::String || value.tag == VmValueTag::List) &&
-         std::holds_alternative<ObjRef>(value.data) &&
-         std::get<ObjRef>(value.data) != NULL_OBJ_REF;
+         std::holds_alternative<ObjRef>(value.data);
 }
 
 void update_ref(GarbageCollectionContext &gc, VmValue &value) {
@@ -67,10 +66,6 @@ void set_garbage_collector_roots(
 }
 
 void *obj_ptr(GarbageCollectionContext &gc, ObjRef ref) {
-  if (ref == NULL_OBJ_REF) {
-    return nullptr;
-  }
-
   return gc.from_space.data() + ref;
 }
 
@@ -101,7 +96,7 @@ std::optional<ObjRef> allocate_string(GarbageCollectionContext &gc,
 
   auto *string = as_obj<StringObj>(gc, *ref);
   string->tag = ObjTag::String;
-  string->forward_ptr = NULL_OBJ_REF;
+  string->forward_ptr = NO_FORWARDING_REF;
   string->length = static_cast<uint32_t>(value.size());
   std::memcpy(string->chars(), value.data(), value.size());
   string->chars()[value.size()] = '\0';
@@ -119,7 +114,7 @@ std::optional<ObjRef> allocate_list(GarbageCollectionContext &gc,
 
   auto *list = as_obj<ListObj>(gc, *ref);
   list->tag = ObjTag::List;
-  list->forward_ptr = NULL_OBJ_REF;
+  list->forward_ptr = NO_FORWARDING_REF;
   list->length = 0;
   list->capacity = capacity;
   std::fill_n(list->items(), capacity, VmValue::unit());
@@ -211,7 +206,7 @@ ObjRef copy_object(GarbageCollectionContext &gc, ObjRef ref) {
   auto *gch = static_cast<GcHeader *>(obj_ptr(gc, ref));
   size_t size = object_size(gch);
 
-  if (gch->forward_ptr != NULL_OBJ_REF) {
+  if (gch->forward_ptr != NO_FORWARDING_REF) {
     return gch->forward_ptr;
   }
 

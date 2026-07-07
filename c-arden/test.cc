@@ -724,6 +724,32 @@ TEST(GarbageTest, UpdatesNestedListReferencesDuringCollection) {
   EXPECT_EQ(gc_string_value(large_string), large);
 }
 
+TEST(GarbageTest, UpdatesGlobalReferencesDuringCollection) {
+  auto gc = make_garbage_collector(64);
+  std::vector<VmValue> stack;
+  std::unordered_map<std::string, VmValue> globals;
+  set_garbage_collector_roots(gc, stack, globals);
+
+  auto global_ref = allocate_string(gc, "global");
+  ASSERT_TRUE(global_ref.has_value());
+  globals.emplace("value", VmValue::string(*global_ref));
+
+  std::string large(gc.capacity, 'z');
+  auto large_ref = allocate_string(gc, large);
+  ASSERT_TRUE(large_ref.has_value());
+
+  auto global = globals.find("value");
+  ASSERT_NE(global, globals.end());
+  ASSERT_EQ(global->second.tag, VmValueTag::String);
+
+  auto *global_string =
+      as_obj<StringObj>(gc, std::get<ObjRef>(global->second.data));
+  EXPECT_EQ(gc_string_value(global_string), "global");
+
+  auto *large_string = as_obj<StringObj>(gc, *large_ref);
+  EXPECT_EQ(gc_string_value(large_string), large);
+}
+
 TEST(GarbageTest, ShrinksHeapWhenLiveDataUsesLessThanAQuarter) {
   auto gc = make_garbage_collector(64);
   std::vector<VmValue> stack;

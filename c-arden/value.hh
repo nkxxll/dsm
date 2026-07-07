@@ -1,11 +1,12 @@
 #pragma once
 
+#include <cassert>
 #include <cstdint>
 #include <limits>
 #include <variant>
 
 using ObjRef = uint32_t;
-constexpr ObjRef NULL_OBJ_REF = std::numeric_limits<ObjRef>::max();
+constexpr ObjRef NO_FORWARDING_REF = std::numeric_limits<ObjRef>::max();
 
 enum class VmValueTag {
   Number,
@@ -24,6 +25,7 @@ struct VmValue {
   }
 
   static VmValue string(ObjRef ref) {
+    assert(ref != NO_FORWARDING_REF);
     return VmValue{.tag = VmValueTag::String, .data = ref};
   }
 
@@ -32,6 +34,7 @@ struct VmValue {
   }
 
   static VmValue list(ObjRef ref) {
+    assert(ref != NO_FORWARDING_REF);
     return VmValue{.tag = VmValueTag::List, .data = ref};
   }
 
@@ -44,7 +47,7 @@ enum class ObjTag { String, List };
 
 struct GcHeader {
   ObjTag tag;
-  ObjRef forward_ptr = NULL_OBJ_REF;
+  ObjRef forward_ptr = NO_FORWARDING_REF;
 };
 
 struct StringObj : GcHeader {
