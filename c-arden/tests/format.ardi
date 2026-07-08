@@ -1,0 +1,15 @@
+file := read_to_string("file.txt");
+
+name := "jannet";
+car := "mustang";
+house := "shard";
+print("hey my name is % and I have a % and live at %\n", name, car, house);
+
+print("hey my name is %% % %%and I have a % and live at %\n", name, name, name);
+print("hey my % name is %%%%%% and I have a % and live at %\n", name, name, name);
+println("%%%%%%");
+println("hey % how is your %", name, house);
+println(file);
+println("%", file);
+println("% %% %", file, name);
+

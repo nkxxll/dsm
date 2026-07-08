@@ -62,8 +62,7 @@ static AstNodePtr parse_test_expr(std::string &input) {
 
 static CompilerResult compile_test_expr(std::string &input) {
   auto expr = parse_test_expr(input);
-  CompilerResult result;
-  compile_program(result, *expr);
+  auto result = compile_program(*expr);
   return result;
 }
 
@@ -72,9 +71,7 @@ static CompilerResult compile_test_statement_block(std::string &input) {
   init_tokenizer(tokenizer, "test", input);
   Parser parser = make_parser(input, tokenizer);
   auto block = parse_statement_block(parser);
-  CompilerResult result;
-  compile_program(result, *block);
-  return result;
+  return compile_program(*block);
 }
 
 static AstNodePtr parse_test_statement_block(std::string &input) {
@@ -539,6 +536,28 @@ TEST(CompilerTest, EmitsInfixArithmeticOpcodes) {
   EXPECT_EQ(result.program.main.instructions[4].op, OpCode::Add);
 }
 
+TEST(CompilerTest, EmitsLessThanOpcode) {
+  std::string input = "1 < 2";
+  auto result = compile_test_expr(input);
+
+  ASSERT_TRUE(result.ok());
+  ASSERT_EQ(result.program.main.instructions.size(), 3u);
+  EXPECT_EQ(result.program.main.instructions[0].op, OpCode::PushConstant);
+  EXPECT_EQ(result.program.main.instructions[1].op, OpCode::PushConstant);
+  EXPECT_EQ(result.program.main.instructions[2].op, OpCode::Less);
+}
+
+TEST(CompilerTest, EmitsGreaterThanOpcode) {
+  std::string input = "2 > 1";
+  auto result = compile_test_expr(input);
+
+  ASSERT_TRUE(result.ok());
+  ASSERT_EQ(result.program.main.instructions.size(), 3u);
+  EXPECT_EQ(result.program.main.instructions[0].op, OpCode::PushConstant);
+  EXPECT_EQ(result.program.main.instructions[1].op, OpCode::PushConstant);
+  EXPECT_EQ(result.program.main.instructions[2].op, OpCode::Greater);
+}
+
 TEST(CompilerTest, EmitsPrefixArithmeticOpcodes) {
   std::string input = "-2 ** 10";
   auto result = compile_test_expr(input);
@@ -622,10 +641,11 @@ TEST(CompilerTest, ResolvesForwardFunctionCallsInStatementBlock) {
 
   ASSERT_TRUE(result.ok());
   ASSERT_EQ(result.program.functions.size(), 1u);
-  ASSERT_EQ(result.program.main.instructions.size(), 1u);
+  ASSERT_EQ(result.program.main.instructions.size(), 2u);
   EXPECT_EQ(result.program.main.instructions[0].op, OpCode::CallFunction);
   EXPECT_EQ(result.program.main.instructions[0].operand, 0u);
   EXPECT_EQ(result.program.main.instructions[0].operand2, 0u);
+  EXPECT_EQ(result.program.main.instructions[1].op, OpCode::Pop);
 }
 
 TEST(CompilerTest, EmitsBuiltinFunctionCallBytecode) {
@@ -633,14 +653,35 @@ TEST(CompilerTest, EmitsBuiltinFunctionCallBytecode) {
   auto result = compile_test_statement_block(input);
 
   ASSERT_TRUE(result.ok());
-  ASSERT_EQ(result.program.main.instructions.size(), 8u);
+  ASSERT_EQ(result.program.main.instructions.size(), 10u);
   EXPECT_EQ(result.program.main.instructions[1].op, OpCode::CallBuiltin);
-  EXPECT_EQ(result.program.main.instructions[1].operand, 0u);
+  EXPECT_EQ(result.program.main.instructions[1].operand, 6u);
   EXPECT_EQ(result.program.main.instructions[1].operand2, 1u);
-  EXPECT_EQ(result.program.main.instructions[3].op, OpCode::CallBuiltin);
-  EXPECT_EQ(result.program.main.instructions[3].operand, 2u);
-  EXPECT_EQ(result.program.main.instructions[7].op, OpCode::CallBuiltin);
-  EXPECT_EQ(result.program.main.instructions[7].operand, 3u);
+  EXPECT_EQ(result.program.main.instructions[2].op, OpCode::Pop);
+  EXPECT_EQ(result.program.main.instructions[4].op, OpCode::CallBuiltin);
+  EXPECT_EQ(result.program.main.instructions[4].operand, 1u);
+  EXPECT_EQ(result.program.main.instructions[5].op, OpCode::Pop);
+  EXPECT_EQ(result.program.main.instructions[9].op, OpCode::CallBuiltin);
+  EXPECT_EQ(result.program.main.instructions[9].operand, 0u);
+}
+
+TEST(CompilerTest, EmitsForLoopWithGeneralOpcodes) {
+  std::string input = "for [1, 2] { write(it); }";
+  auto result = compile_test_statement_block(input);
+
+  ASSERT_TRUE(result.ok());
+  const auto &instructions = result.program.main.instructions;
+  ASSERT_GE(instructions.size(), 18u);
+  EXPECT_EQ(instructions[2].op, OpCode::MakeList);
+  EXPECT_EQ(instructions[3].op, OpCode::StoreGlobal);
+  EXPECT_EQ(instructions[4].op, OpCode::PushConstant);
+  EXPECT_EQ(instructions[5].op, OpCode::StoreGlobal);
+  EXPECT_EQ(instructions[6].op, OpCode::LoadGlobal);
+  EXPECT_EQ(instructions[7].op, OpCode::LoadGlobal);
+  EXPECT_EQ(instructions[8].op, OpCode::ListLength);
+  EXPECT_EQ(instructions[9].op, OpCode::Less);
+  EXPECT_EQ(instructions[10].op, OpCode::JumpIfFalse);
+  EXPECT_EQ(instructions[13].op, OpCode::ListGet);
 }
 
 TEST(VmTest, MakeVmReferencesProgramFunctions) {
@@ -654,8 +695,7 @@ TEST(VmTest, MakeVmReferencesProgramFunctions) {
   EXPECT_TRUE(vm.stack.empty());
   EXPECT_TRUE(vm.frames.empty());
   EXPECT_TRUE(vm.globals.empty());
-  ASSERT_EQ(vm.builtins.size(), 4u);
-  EXPECT_EQ(vm.builtins[0].name, "write");
+  EXPECT_EQ(vm.builtins[0].name, "is_list");
   ASSERT_EQ(vm.functions.size(), 1u);
   EXPECT_EQ(&vm.functions[0], &result.program.functions[0]);
   EXPECT_EQ(vm.functions[0].name, "add");
@@ -952,6 +992,34 @@ TEST(VmTest, RunsWriteAndTraceBuiltins) {
   EXPECT_EQ(run_result.value->tag, VmValueTag::Unit);
 }
 
+TEST(VmTest, DistinguishesPrintAndPrintlnBuiltins) {
+  std::string input = "print(\"hello\"); println(\" world\");";
+  auto result = compile_test_statement_block(input);
+  ASSERT_TRUE(result.ok());
+
+  testing::internal::CaptureStdout();
+  auto run_result = run_program(result.program);
+
+  EXPECT_EQ(testing::internal::GetCapturedStdout(), "hello world\n");
+  EXPECT_TRUE(run_result.ok());
+  ASSERT_TRUE(run_result.value.has_value());
+  EXPECT_EQ(run_result.value->tag, VmValueTag::Unit);
+}
+
+TEST(VmTest, FormatsPrintPlaceholdersAtRuntime) {
+  std::string input = "println(\"% some text % %%\", 11, [1, 2]);";
+  auto result = compile_test_statement_block(input);
+  ASSERT_TRUE(result.ok());
+
+  testing::internal::CaptureStdout();
+  auto run_result = run_program(result.program);
+
+  EXPECT_EQ(testing::internal::GetCapturedStdout(), "11 some text [1, 2] %\n");
+  EXPECT_TRUE(run_result.ok());
+  ASSERT_TRUE(run_result.value.has_value());
+  EXPECT_EQ(run_result.value->tag, VmValueTag::Unit);
+}
+
 TEST(VmTest, RunsTypePredicateBuiltins) {
   std::string input = "is_number(11); is_list([1, 2]);";
   auto result = compile_test_statement_block(input);
@@ -1017,6 +1085,36 @@ TEST(VmTest, RunsIfElseStatementWhenConditionIsFalse) {
   auto run_result = run_program(result.program);
 
   EXPECT_EQ(testing::internal::GetCapturedStdout(), "2\n");
+  EXPECT_TRUE(run_result.ok());
+  ASSERT_TRUE(run_result.value.has_value());
+  EXPECT_EQ(run_result.value->tag, VmValueTag::Unit);
+}
+
+TEST(VmTest, RunsForLoop) {
+  std::string input = "for [1, 2, 3] { write(it); }";
+  auto result = compile_test_statement_block(input);
+  ASSERT_TRUE(result.ok());
+
+  testing::internal::CaptureStdout();
+  auto run_result = run_program(result.program);
+
+  EXPECT_EQ(testing::internal::GetCapturedStdout(), "1\n2\n3\n");
+  EXPECT_TRUE(run_result.ok());
+  ASSERT_TRUE(run_result.value.has_value());
+  EXPECT_EQ(run_result.value->tag, VmValueTag::Unit);
+}
+
+TEST(VmTest, RunsNestedFunctionForLoopsWithScopedIt) {
+  std::string input =
+      "loop :: () { for [1, 2] { for [3] { write(it); } write(it); } }; "
+      "loop();";
+  auto result = compile_test_statement_block(input);
+  ASSERT_TRUE(result.ok());
+
+  testing::internal::CaptureStdout();
+  auto run_result = run_program(result.program);
+
+  EXPECT_EQ(testing::internal::GetCapturedStdout(), "3\n1\n3\n2\n");
   EXPECT_TRUE(run_result.ok());
   ASSERT_TRUE(run_result.value.has_value());
   EXPECT_EQ(run_result.value->tag, VmValueTag::Unit);

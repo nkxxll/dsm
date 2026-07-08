@@ -72,5 +72,5 @@ struct Number : Value {
 };
 
 ValuePtr eval(Environment &env, AstNodePtr node);
-ValuePtr write(ValuePtr value, std::optional<size_t> line);
+ValuePtr write(ValuePtr value, std::optional<size_t> line, bool newline);
 ValuePtr eval_node(Environment &env, AstNode &node);

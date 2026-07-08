@@ -1,15 +1,14 @@
 #include "compiler.hh"
+#include "builtings.hh"
 #include "parser.hh"
 #include <algorithm>
-#include <array>
+#include <iostream>
 #include <optional>
+#include <ostream>
 #include <string>
 #include <unordered_map>
 
 namespace {
-
-constexpr std::array<std::string_view, 4> builtin_names = {
-    "write", "trace", "is_number", "is_list"};
 
 std::string identifier_name(const AstNode &root) {
   auto *ident = dynamic_cast<const IdentifierExression *>(&root);
@@ -20,26 +19,180 @@ std::string identifier_name(const AstNode &root) {
 }
 
 std::optional<std::size_t> find_index(const std::vector<std::string> &values,
-                                      const std::string &value) {
-  auto it = std::find(values.begin(), values.end(), value);
-  if (it == values.end()) {
+                                       const std::string &value) {
+  auto it = std::find(values.rbegin(), values.rend(), value);
+  if (it == values.rend()) {
     return std::nullopt;
   }
-  return static_cast<std::size_t>(std::distance(values.begin(), it));
-}
-
-std::optional<BuiltinIndex> find_builtin_index(const std::string &value) {
-  auto it = std::find(builtin_names.begin(), builtin_names.end(), value);
-  if (it == builtin_names.end()) {
-    return std::nullopt;
-  }
-  return static_cast<BuiltinIndex>(std::distance(builtin_names.begin(), it));
+  return values.size() - 1 -
+         static_cast<std::size_t>(std::distance(values.rbegin(), it));
 }
 
 void add_unsupported_operator_error(CompilerResult &result,
                                     const AstNode &root) {
   result.errors.push_back(
       {"unsupported operator", BytecodeSourceLocation(root)});
+}
+
+bool node_leaves_statement_value(AstTag tag) {
+  switch (tag) {
+  case AstTag::NumberLiteral:
+  case AstTag::StringLiteral:
+  case AstTag::BooleanLiteral:
+  case AstTag::Identifier:
+  case AstTag::InfixExpression:
+  case AstTag::PrefixExpression:
+  case AstTag::PostfixExpression:
+  case AstTag::FunctionCallExpression:
+  case AstTag::ListExpression:
+    return true;
+  default:
+    return false;
+  }
+}
+
+std::string_view opcode_name(OpCode op) {
+  switch (op) {
+  case OpCode::PushConstant:
+    return "PushConstant";
+  case OpCode::PushUnit:
+    return "PushUnit";
+  case OpCode::LoadGlobal:
+    return "LoadGlobal";
+  case OpCode::StoreGlobal:
+    return "StoreGlobal";
+  case OpCode::LoadLocal:
+    return "LoadLocal";
+  case OpCode::StoreLocal:
+    return "StoreLocal";
+  case OpCode::Add:
+    return "Add";
+  case OpCode::Subtract:
+    return "Subtract";
+  case OpCode::Multiply:
+    return "Multiply";
+  case OpCode::Divide:
+    return "Divide";
+  case OpCode::Power:
+    return "Power";
+  case OpCode::Less:
+    return "Less";
+  case OpCode::Greater:
+    return "Greater";
+  case OpCode::Negate:
+    return "Negate";
+  case OpCode::ToYears:
+    return "ToYears";
+  case OpCode::ToMonths:
+    return "ToMonths";
+  case OpCode::ToWeeks:
+    return "ToWeeks";
+  case OpCode::ToDays:
+    return "ToDays";
+  case OpCode::ToHours:
+    return "ToHours";
+  case OpCode::ToMinutes:
+    return "ToMinutes";
+  case OpCode::ToSeconds:
+    return "ToSeconds";
+  case OpCode::MakeList:
+    return "MakeList";
+  case OpCode::ListLength:
+    return "ListLength";
+  case OpCode::ListGet:
+    return "ListGet";
+  case OpCode::Dup:
+    return "Dup";
+  case OpCode::CallBuiltin:
+    return "CallBuiltin";
+  case OpCode::CallFunction:
+    return "CallFunction";
+  case OpCode::Pop:
+    return "Pop";
+  case OpCode::JumpIfFalse:
+    return "JumpIfFalse";
+  case OpCode::Jump:
+    return "Jump";
+  case OpCode::RemoveGlobal:
+    return "RemoveGlobal";
+  case OpCode::Return:
+    return "Return";
+  }
+  return "Unknown";
+}
+
+void print_constant(const BytecodeConstant &constant, std::ostream &out) {
+  switch (constant.tag) {
+  case BytecodeConstantTag::Number:
+    out << std::get<double>(constant.data);
+    break;
+  case BytecodeConstantTag::String:
+    out << '"' << std::get<std::string>(constant.data) << '"';
+    break;
+  case BytecodeConstantTag::Bool:
+    out << (std::get<bool>(constant.data) ? "true" : "false");
+    break;
+  case BytecodeConstantTag::Unit:
+    out << "unit";
+    break;
+  }
+}
+
+bool instruction_has_operand2(OpCode op) {
+  return op == OpCode::CallBuiltin || op == OpCode::CallFunction;
+}
+
+bool instruction_has_operand(OpCode op) {
+  switch (op) {
+  case OpCode::PushConstant:
+  case OpCode::LoadGlobal:
+  case OpCode::StoreGlobal:
+  case OpCode::LoadLocal:
+  case OpCode::StoreLocal:
+  case OpCode::MakeList:
+  case OpCode::CallBuiltin:
+  case OpCode::CallFunction:
+  case OpCode::JumpIfFalse:
+  case OpCode::Jump:
+  case OpCode::RemoveGlobal:
+    return true;
+  default:
+    return false;
+  }
+}
+
+void print_chunk(std::string_view name, const Chunk &chunk, std::ostream &out) {
+  out << "== " << name << " ==\n";
+
+  if (!chunk.constants.empty()) {
+    out << "constants:\n";
+    for (std::size_t i = 0; i < chunk.constants.size(); ++i) {
+      out << "  [" << i << "] ";
+      print_constant(chunk.constants[i], out);
+      out << '\n';
+    }
+  }
+
+  if (!chunk.names.empty()) {
+    out << "names:\n";
+    for (std::size_t i = 0; i < chunk.names.size(); ++i) {
+      out << "  [" << i << "] " << chunk.names[i] << '\n';
+    }
+  }
+
+  out << "instructions:\n";
+  for (std::size_t i = 0; i < chunk.instructions.size(); ++i) {
+    const auto &instruction = chunk.instructions[i];
+    out << "  " << i << " " << opcode_name(instruction.op);
+    if (instruction_has_operand(instruction.op)) {
+      out << " " << instruction.operand;
+    }
+    if (instruction_has_operand2(instruction.op)) {
+      out << " " << instruction.operand2;
+    }
+    out << " @ " << instruction.location.line << ':'
+        << instruction.location.column << '\n';
+  }
 }
 
 void add_function_definition(CompilerContext &context,
@@ -192,6 +345,12 @@ void infix_expression(CompilerContext &context, const AstNode &root) {
   case Operator::Power:
     context.chunk.emit(OpCode::Power, BytecodeSourceLocation(root));
     break;
+  case Operator::Lt:
+    context.chunk.emit(OpCode::Less, BytecodeSourceLocation(root));
+    break;
+  case Operator::Gt:
+    context.chunk.emit(OpCode::Greater, BytecodeSourceLocation(root));
+    break;
   default:
     add_unsupported_operator_error(context.result, root);
     break;
@@ -307,7 +466,7 @@ void function_call_expression(CompilerContext &context, const AstNode &root) {
   auto name = identifier_name(*call->function_name_identifier);
   auto function = context.function_indexes.find(name);
   if (function == context.function_indexes.end()) {
-    auto builtin = find_builtin_index(name);
+    auto builtin = find_default_vm_builtin_index(name);
     if (!builtin.has_value()) {
       context.result.errors.push_back(
           {"unknown function name", BytecodeSourceLocation(root)});
@@ -353,8 +512,16 @@ void write_statement(CompilerContext &context, const AstNode &root) {
   }
 
   compile_node(context, *write->right_hand_side);
-  context.chunk.emit(OpCode::CallBuiltin, BytecodeSourceLocation(root),
-                     write->trace ? 1 : 0, 1);
+  auto builtin =
+      find_default_vm_builtin_index(write->trace ? "trace" : "write");
+  if (!builtin.has_value()) {
+    context.result.errors.push_back(
+        {"unknown builtin name", BytecodeSourceLocation(root)});
+    return;
+  }
+  context.chunk.emit(OpCode::CallBuiltin, BytecodeSourceLocation(root), *builtin,
+                     1);
+  context.chunk.emit(OpCode::Pop, BytecodeSourceLocation(root));
 }
 
 void function_definition_statement(CompilerContext &context,
@@ -439,13 +606,110 @@ void statement_block(CompilerContext &context, const AstNode &root) {
   }
 
   predeclare_statement_block_functions(context, *block);
-  for (const auto &statement : block->block) {
+  for (std::size_t i = 0; i < block->block.size(); ++i) {
+    const auto &statement = block->block[i];
     compile_node(context, *statement);
+    if (i + 1 < block->block.size() &&
+        node_leaves_statement_value(statement->tag)) {
+      context.chunk.emit(OpCode::Pop, BytecodeSourceLocation(*statement));
+    }
   }
 }
 
 void compile_for_statement(CompilerContext &context, const AstNode &root) {
-  // todo
+  auto *for_statement = dynamic_cast<const ForStatement *>(&root);
+  if (for_statement == nullptr) {
+    context.result.errors.push_back(
+        {"expected for statement", BytecodeSourceLocation(root)});
+    return;
+  }
+
+  auto location = BytecodeSourceLocation(root);
+  auto zero_index = context.chunk.add_constant(BytecodeConstant::number(0));
+  auto one_index = context.chunk.add_constant(BytecodeConstant::number(1));
+
+  if (context.in_function) {
+    auto locals_count = context.locals.size();
+
+    auto list_local = context.locals.size();
+    context.locals.push_back("__for_list");
+    compile_node(context, *for_statement->list_expression);
+    context.chunk.emit(OpCode::StoreLocal, location,
+                       static_cast<std::uint32_t>(list_local));
+
+    auto index_local = context.locals.size();
+    context.locals.push_back("__for_index");
+    context.chunk.emit(OpCode::PushConstant, location, zero_index);
+    context.chunk.emit(OpCode::StoreLocal, location,
+                       static_cast<std::uint32_t>(index_local));
+
+    auto local_index = context.locals.size();
+    context.locals.push_back("it");
+
+    auto loop_start =
+        static_cast<std::uint32_t>(context.chunk.instructions.size());
+    context.chunk.emit(OpCode::LoadLocal, location,
+                       static_cast<std::uint32_t>(index_local));
+    context.chunk.emit(OpCode::LoadLocal, location,
+                       static_cast<std::uint32_t>(list_local));
+    context.chunk.emit(OpCode::ListLength, location);
+    context.chunk.emit(OpCode::Less, location);
+    auto exit_jump = context.chunk.emit(OpCode::JumpIfFalse, location);
+
+    context.chunk.emit(OpCode::LoadLocal, location,
+                       static_cast<std::uint32_t>(list_local));
+    context.chunk.emit(OpCode::LoadLocal, location,
+                       static_cast<std::uint32_t>(index_local));
+    context.chunk.emit(OpCode::ListGet, location);
+    context.chunk.emit(OpCode::StoreLocal, location,
+                       static_cast<std::uint32_t>(local_index));
+    compile_node(context, *for_statement->block);
+    context.chunk.emit(OpCode::LoadLocal, location,
+                       static_cast<std::uint32_t>(index_local));
+    context.chunk.emit(OpCode::PushConstant, location, one_index);
+    context.chunk.emit(OpCode::Add, location);
+    context.chunk.emit(OpCode::StoreLocal, location,
+                       static_cast<std::uint32_t>(index_local));
+    context.chunk.emit(OpCode::Jump, location, loop_start);
+    context.chunk.instructions[exit_jump].operand =
+        static_cast<std::uint32_t>(context.chunk.instructions.size());
+
+    context.locals.resize(locals_count);
+    return;
+  }
+
+  auto it_name = context.chunk.add_name("it");
+  auto list_name = context.chunk.add_name("__for_list");
+  auto index_name = context.chunk.add_name("__for_index");
+
+  compile_node(context, *for_statement->list_expression);
+  context.chunk.emit(OpCode::StoreGlobal, location, list_name);
+  context.chunk.emit(OpCode::PushConstant, location, zero_index);
+  context.chunk.emit(OpCode::StoreGlobal, location, index_name);
+
+  auto loop_start =
+      static_cast<std::uint32_t>(context.chunk.instructions.size());
+  context.chunk.emit(OpCode::LoadGlobal, location, index_name);
+  context.chunk.emit(OpCode::LoadGlobal, location, list_name);
+  context.chunk.emit(OpCode::ListLength, location);
+  context.chunk.emit(OpCode::Less, location);
+  auto exit_jump = context.chunk.emit(OpCode::JumpIfFalse, location);
+
+  context.chunk.emit(OpCode::LoadGlobal, location, list_name);
+  context.chunk.emit(OpCode::LoadGlobal, location, index_name);
+  context.chunk.emit(OpCode::ListGet, location);
+  context.chunk.emit(OpCode::StoreGlobal, location, it_name);
+  compile_node(context, *for_statement->block);
+  context.chunk.emit(OpCode::LoadGlobal, location, index_name);
+  context.chunk.emit(OpCode::PushConstant, location, one_index);
+  context.chunk.emit(OpCode::Add, location);
+  context.chunk.emit(OpCode::StoreGlobal, location, index_name);
+  context.chunk.emit(OpCode::Jump, location, loop_start);
+  context.chunk.instructions[exit_jump].operand =
+      static_cast<std::uint32_t>(context.chunk.instructions.size());
+  context.chunk.emit(OpCode::RemoveGlobal, location, list_name);
+  context.chunk.emit(OpCode::RemoveGlobal, location, index_name);
+  context.chunk.emit(OpCode::RemoveGlobal, location, it_name);
 }
 
 void compile_node(CompilerContext &context, const AstNode &root) {
@@ -516,12 +780,36 @@ void compile_node(CompilerContext &context, const AstNode &root) {
   }
 }
 
-void compile_program(CompilerResult &result, const AstNode &root) {
+CompilerResult compile_program(const AstNode &root) {
   std::unordered_map<std::string, FunctionIndex> function_indexes;
+  CompilerResult result;
   CompilerContext context{.result = result,
                           .chunk = result.program.main,
                           .function_indexes = function_indexes,
                           .locals = {},
                           .in_function = false};
   compile_node(context, root);
+  return result;
+}
+
+void print_bytecode(const BytecodeProgram &program) {
+  print_bytecode(program, std::cout);
+}
+
+void print_bytecode(const BytecodeProgram &program, std::ostream &out) {
+  print_chunk("main", program.main, out);
+  for (std::size_t i = 0; i < program.functions.size(); ++i) {
+    const auto &function = program.functions[i];
+    out << '\n' << "function [" << i << "] " << function.name << '(';
+    for (std::size_t parameter = 0; parameter < function.parameters.size();
+         ++parameter) {
+      if (parameter != 0) {
+        out << ", ";
+      }
+      out << function.parameters[parameter];
+    }
+    out << ") @ " << function.location.line << ':' << function.location.column
+        << '\n';
+    print_chunk(function.name, function.chunk, out);
+  }
 }

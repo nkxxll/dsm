@@ -161,6 +161,8 @@ bool is_infix(Operator op) {
   case (Operator::Minus):
   case (Operator::Multipy):
   case (Operator::Power):
+  case (Operator::Lt):
+  case (Operator::Gt):
     return true;
   default:
     return false;
@@ -210,6 +212,9 @@ std::pair<int, int> infix_binding_power(Operator op) {
     return std::pair(30, 40);
   case (Operator::Power):
     return std::pair(50, 60);
+  case (Operator::Lt):
+  case (Operator::Gt):
+    return std::pair(5, 6);
   default:
     return std::pair(0, 0);
   }

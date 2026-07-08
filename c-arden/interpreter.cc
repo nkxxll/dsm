@@ -30,7 +30,33 @@ static const std::unordered_map<std::string, BuiltingFnEntry> builtins = {
                       args.size()),
                   line, column);
             }
-            return write(std::move(args.front()), std::nullopt);
+            return write(std::move(args.front()), std::nullopt, true);
+           }}},
+    {"print",
+     {.args_len = 1,
+      .function =
+          [](Args args, size_t line, size_t column) {
+            if (args.size() != 1) {
+              throw RuntimeError(
+                  std::format(
+                      "The print function only expects one argument got {}",
+                      args.size()),
+                  line, column);
+            }
+            return write(std::move(args.front()), std::nullopt, false);
+          }}},
+    {"println",
+     {.args_len = 1,
+      .function =
+          [](Args args, size_t line, size_t column) {
+            if (args.size() != 1) {
+              throw RuntimeError(
+                  std::format(
+                      "The println function only expects one argument got {}",
+                      args.size()),
+                  line, column);
+            }
+            return write(std::move(args.front()), std::nullopt, true);
           }}},
     {"is_number",
      {.args_len = 1,
@@ -68,7 +94,7 @@ static const std::unordered_map<std::string, BuiltingFnEntry> builtins = {
                     "The trace function only expects one argument got {}",
                     args.size()),
                 line, column);
-            return write(std::move(args.front()), line);
+            return write(std::move(args.front()), line, true);
           }}},
 };
 
@@ -114,7 +140,7 @@ ValuePtr write_type(ValuePtr value) {
   return make_unit();
 }
 
-ValuePtr write(ValuePtr value, std::optional<size_t> line) {
+ValuePtr write(ValuePtr value, std::optional<size_t> line, bool newline) {
   if (line.has_value()) {
     std::cout << "Line " << line.value() << ": ";
   }
@@ -149,7 +175,9 @@ ValuePtr write(ValuePtr value, std::optional<size_t> line) {
     std::cout << "]";
   }
   }
-  std::cout << std::endl;
+  if (newline) {
+    std::cout << std::endl;
+  }
   return make_unit();
 }
 
@@ -166,7 +194,7 @@ ValuePtr eval_node(Environment &env, AstNode &node) {
     auto line = write_statement->trace
                     ? std::make_optional(write_statement->line)
                     : std::nullopt;
-    return write(eval_node(env, *write_statement->right_hand_side), line);
+    return write(eval_node(env, *write_statement->right_hand_side), line, true);
   }
   case AstTag::NumberLiteral: {
     auto *value = dynamic_cast<NumberLiteral *>(&node);

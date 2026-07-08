@@ -1,3 +1,19 @@
+n := read_to_string("file.txt");
+
+for ["so", "names", "in", "list"] {
+    write("list");
+    write(it);
+}
+
+print_some_numbers :: () {
+    for [1, 2, 3, 4, 5] {
+        for [1, 2, 3, 4, 5] {
+            write(it);
+        }
+        write(it);
+    }
+}
+
 hello_world :: (name) {
     write("Hello World");
     write(name);
@@ -6,3 +22,5 @@ hello_world :: (name) {
 hello_world("tom");
 hello_world("jane");
 hello_world("carmen");
+hello_world(n);
+print_some_numbers();

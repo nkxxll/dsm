@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iosfwd>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -69,6 +70,8 @@ enum class OpCode : std::uint8_t {
   Multiply,
   Divide,
   Power,
+  Less,
+  Greater,
   Negate,
   ToYears,
   ToMonths,
@@ -78,11 +81,15 @@ enum class OpCode : std::uint8_t {
   ToMinutes,
   ToSeconds,
   MakeList,
+  ListLength,
+  ListGet,
+  Dup,
   CallBuiltin,
   CallFunction,
   Pop,
   JumpIfFalse,
   Jump,
+  RemoveGlobal,
   Return,
 };
 
@@ -153,7 +160,9 @@ struct CompilerContext {
   bool in_function;
 };
 
-void compile_program(CompilerResult &result, const AstNode &root);
+CompilerResult compile_program(const AstNode &root);
+void print_bytecode(const BytecodeProgram &program);
+void print_bytecode(const BytecodeProgram &program, std::ostream &out);
 void add_number_literal(CompilerResult &result, const AstNode &root);
 void compile_if_statement(CompilerContext &context, const AstNode &root);
 void compile_for_statement(CompilerContext &context, const AstNode &root);

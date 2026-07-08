@@ -1,8 +1,11 @@
 #include "vm.hh"
 #include "compiler.hh"
+#include "garbage.hh"
+#include "value.hh"
 
 #include <cassert>
 #include <cmath>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <sstream>
@@ -58,7 +61,7 @@ std::string vm_write_type(Vm &vm, const VmValue &value) {
 }
 
 VmResult vm_write_value(Vm &vm, const VmValue &value,
-                        std::optional<std::size_t> line) {
+                        std::optional<std::size_t> line, bool newline) {
   std::ostringstream out;
   if (line.has_value()) {
     out << "Line " << *line << ": ";
@@ -66,7 +69,9 @@ VmResult vm_write_value(Vm &vm, const VmValue &value,
 
   out << vm_write_type(vm, value);
 
-  out << std::endl;
+  if (newline) {
+    out << '\n';
+  }
 
   std::cout << out.str();
   return vm_success(VmValue::unit());
@@ -76,56 +81,32 @@ Vm make_vm(const BytecodeProgram &program) {
   return make_vm(program, {}, make_default_vm_builtins());
 }
 
-VmBuiltins make_default_vm_builtins() {
-  return VmBuiltins{
-      VmBuiltin{.name = "write",
-                .arity = 1,
-                .function =
-                    [](Vm &vm, std::span<const VmValue> args,
-                       BytecodeSourceLocation location) {
-                      if (args.size() != 1) {
-                        return vm_wrong_arity("write", 1, args.size(),
-                                              location);
-                      }
-                      return vm_write_value(vm, args.front(), std::nullopt);
-                    }},
-      VmBuiltin{.name = "trace",
-                .arity = 1,
-                .function =
-                    [](Vm &vm, std::span<const VmValue> args,
-                       BytecodeSourceLocation location) {
-                      if (args.size() != 1) {
-                        return vm_wrong_arity("trace", 1, args.size(),
-                                              location);
-                      }
-                      return vm_write_value(vm, args.front(), location.line);
-                    }},
-      VmBuiltin{.name = "is_number",
-                .arity = 1,
-                .function =
-                    [](Vm &, std::span<const VmValue> args,
-                       BytecodeSourceLocation location) {
-                      if (args.size() != 1) {
-                        return vm_wrong_arity("is_number", 1, args.size(),
-                                              location);
-                      }
-                      return vm_success(VmValue::boolean(args.front().tag ==
-                                                         VmValueTag::Number));
-                    }},
-      VmBuiltin{.name = "is_list",
-                .arity = 1,
-                .function =
-                    [](Vm &, std::span<const VmValue> args,
-                       BytecodeSourceLocation location) {
-                      if (args.size() != 1) {
-                        return vm_wrong_arity("is_list", 1, args.size(),
-                                              location);
-                      }
-                      return vm_success(VmValue::boolean(args.front().tag ==
-                                                         VmValueTag::List));
-                    }},
-  };
+VmResult vm_read_to_string(Vm &vm, const VmValue &value,
+                           BytecodeSourceLocation location) {
+
+  auto file_name_ref = std::get<ObjRef>(value.data);
+  auto file_obj = as_obj<StringObj>(vm.gc, file_name_ref);
+
+  std::ifstream file(file_obj->chars());
+
+  if (!file.is_open()) {
+    return vm_error("read_to_string file could not be read", location);
+  }
+
+  std::ostringstream out;
+  out << file.rdbuf();
+  auto contents = out.str();
+  auto string_ref = allocate_string(vm.gc, contents);
+
+  if (!string_ref.has_value()) {
+    return vm_error("string in read_to_string could not be allocated", location);
+  }
+
+  auto vm_return_value = VmValue::string(string_ref.value());
+
+  return vm_success(std::move(vm_return_value));
 }
+
 
 Vm make_vm(const BytecodeProgram &program, VmGlobals globals,
            VmBuiltins builtins) {
@@ -138,8 +119,8 @@ Vm make_vm(const BytecodeProgram &program, VmGlobals globals,
             .builtins = std::move(builtins)};
 }
 
-std::optional<VmValue> vm_materialize_constant(
-    Vm &vm, const BytecodeConstant &constant) {
+std::optional<VmValue>
+vm_materialize_constant(Vm &vm, const BytecodeConstant &constant) {
   switch (constant.tag) {
   case BytecodeConstantTag::Number:
     return VmValue::number(std::get<double>(constant.data));
@@ -210,6 +191,16 @@ VmResult vm_binary(Vm &vm, const Instruction &instruction) {
     vm.stack[sp - 1] =
         VmValue(VmValueTag::Number, std::pow(std::get<double>(left.data),
                                              std::get<double>(right.data)));
+    break;
+  }
+  case OpCode::Less: {
+    vm.stack[sp - 1] = VmValue::boolean(std::get<double>(left.data) <
+                                        std::get<double>(right.data));
+    break;
+  }
+  case OpCode::Greater: {
+    vm.stack[sp - 1] = VmValue::boolean(std::get<double>(left.data) >
+                                        std::get<double>(right.data));
     break;
   }
   default: {
@@ -421,8 +412,51 @@ VmResult vm_make_list(Vm &vm, const Instruction &instruction) {
   return VmResult{.value = std::nullopt, .errors = {}};
 }
 
+VmResult vm_list_length(Vm &vm, const Instruction &instruction) {
+  if (vm.stack.empty()) {
+    return vm_error("stack was empty on list length", instruction.location);
+  }
+  auto &value = vm.stack.back();
+  if (value.tag != VmValueTag::List) {
+    return type_error("list", instruction.location);
+  }
+  auto *list = as_obj<ListObj>(vm.gc, std::get<ObjRef>(value.data));
+  value = VmValue::number(static_cast<double>(list->length));
+  return VmResult{.value = std::nullopt, .errors = {}};
+}
+
+VmResult vm_list_get(Vm &vm, const Instruction &instruction) {
+  if (vm.stack.size() < 2) {
+    return vm_error("stack underflow on list get", instruction.location);
+  }
+  auto index_value = vm.stack.back();
+  auto list_value = vm.stack[vm.stack.size() - 2];
+  if (list_value.tag != VmValueTag::List) {
+    return type_error("list", instruction.location);
+  }
+  if (index_value.tag != VmValueTag::Number) {
+    return type_error("double", instruction.location);
+  }
+  auto index = static_cast<std::uint32_t>(std::get<double>(index_value.data));
+  auto *list = as_obj<ListObj>(vm.gc, std::get<ObjRef>(list_value.data));
+  if (index >= list->length) {
+    return vm_error("list index out of bounds", instruction.location);
+  }
+  vm.stack.pop_back();
+  vm.stack.back() = list->items()[index];
+  return VmResult{.value = std::nullopt, .errors = {}};
+}
+
+VmResult vm_dup(Vm &vm, const Instruction &instruction) {
+  if (vm.stack.empty()) {
+    return vm_error("stack was empty on dup", instruction.location);
+  }
+  vm.stack.push_back(vm.stack.back());
+  return VmResult{.value = std::nullopt, .errors = {}};
+}
+
 VmResult vm_call_builtin(Vm &vm, const Chunk &,
-                         const Instruction &instruction) {
+                          const Instruction &instruction) {
   auto function_index = instruction.operand;
   auto args_count = instruction.operand2;
 
@@ -438,7 +472,8 @@ VmResult vm_call_builtin(Vm &vm, const Chunk &,
   }
 
   auto builtin = vm.builtins[function_index];
-  if (args_count != builtin.arity) {
+  if ((!builtin.variadic && args_count != builtin.arity) ||
+      (builtin.variadic && args_count < builtin.arity)) {
     return VmResult{.value = std::nullopt,
                     .errors = {{.message = "wrong number of builtin arguments",
                                 .location = instruction.location}}};
@@ -479,7 +514,8 @@ VmResult run(Vm &vm) {
       auto const_value = constants[instruction.operand];
       auto value = vm_materialize_constant(vm, const_value);
       if (!value.has_value()) {
-        return vm_error("out of memory on string creation", instruction.location);
+        return vm_error("out of memory on string creation",
+                        instruction.location);
       }
       stack.push_back(*value);
       break;
@@ -520,7 +556,9 @@ VmResult run(Vm &vm) {
     case OpCode::Subtract:
     case OpCode::Multiply:
     case OpCode::Divide:
-    case OpCode::Power: {
+    case OpCode::Power:
+    case OpCode::Less:
+    case OpCode::Greater: {
 
       auto result = vm_binary(vm, instruction);
       if (!result.errors.empty()) {
@@ -586,6 +624,27 @@ VmResult run(Vm &vm) {
     }
     case OpCode::MakeList: {
       auto result = vm_make_list(vm, instruction);
+      if (!result.errors.empty()) {
+        return result;
+      }
+      break;
+    }
+    case OpCode::ListLength: {
+      auto result = vm_list_length(vm, instruction);
+      if (!result.errors.empty()) {
+        return result;
+      }
+      break;
+    }
+    case OpCode::ListGet: {
+      auto result = vm_list_get(vm, instruction);
+      if (!result.errors.empty()) {
+        return result;
+      }
+      break;
+    }
+    case OpCode::Dup: {
+      auto result = vm_dup(vm, instruction);
       if (!result.errors.empty()) {
         return result;
       }
@@ -669,6 +728,10 @@ VmResult run(Vm &vm) {
     case OpCode::Jump: {
       pc = instruction.operand;
       continue;
+    }
+    case OpCode::RemoveGlobal: {
+      vm.globals.erase(chunk->names[instruction.operand]);
+      break;
     }
     }
     pc++;

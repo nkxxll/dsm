@@ -2,9 +2,9 @@
 
 #include "compiler.hh"
 #include "garbage.hh"
+#include "builtings.hh"
 
 #include <cstddef>
-#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -23,16 +23,6 @@ struct VmResult {
 using VmGlobals = std::unordered_map<std::string, VmValue>;
 
 struct Vm;
-using VmBuiltinFn = std::function<VmResult(Vm &, std::span<const VmValue>,
-                                           BytecodeSourceLocation)>;
-
-struct VmBuiltin {
-  std::string name;
-  Arity arity;
-  VmBuiltinFn function;
-};
-
-using VmBuiltins = std::vector<VmBuiltin>;
 
 using VmFunction = BytecodeFunction;
 using VmFunctions = std::span<const VmFunction>;
@@ -66,6 +56,8 @@ VmResult run_program(const BytecodeProgram &program, VmGlobals globals,
 
 VmResult vm_error(std::string message, BytecodeSourceLocation location);
 VmResult vm_success(VmValue value);
+VmResult vm_wrong_arity(const char *name, std::size_t expected,
+                        std::size_t actual, BytecodeSourceLocation location);
 
 std::optional<VmValue> vm_materialize_constant(
     Vm &vm, const BytecodeConstant &constant);
@@ -88,6 +80,10 @@ VmResult vm_to_minutes(Vm &vm, const Instruction &instruction);
 VmResult vm_to_seconds(Vm &vm, const Instruction &instruction);
 VmResult vm_make_list(Vm &vm, const Instruction &instruction);
 VmResult vm_call_builtin(Vm &vm, const Chunk &chunk,
-                         const Instruction &instruction);
+                          const Instruction &instruction);
 VmResult vm_call_function(Vm &vm, const Instruction &instruction, int pc);
+VmResult vm_write_value(Vm &vm, const VmValue &value,
+                        std::optional<std::size_t> line, bool newline);
+VmResult vm_read_to_string(Vm &vm, const VmValue &value,
+                           BytecodeSourceLocation location);
 std::string vm_write_type(Vm &vm, const VmValue &value);
