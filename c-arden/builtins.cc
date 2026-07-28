@@ -1,4 +1,5 @@
 #include "vm.hh"
+#include <format>
 #include <iostream>
 #include <iterator>
 #include <string>
@@ -27,28 +28,61 @@ VmResult vm_print_format(Vm &vm, std::span<const VmValue> args,
   std::string out;
   std::size_t arg_index = 1;
   for (std::size_t i = 0; i < format.size(); ++i) {
-    if (format[i] != '%') {
+    switch (format[i]) {
+    case '%': {
+      if (i + 1 < format.size() && format[i + 1] == '%') {
+        out.push_back('%');
+        ++i;
+        continue;
+      }
+
+      if (arg_index >= args.size()) {
+        return vm_error("not enough arguments for print format", location);
+      }
+      out += vm_write_type(vm, args[arg_index]);
+      ++arg_index;
+
+      break;
+    }
+    case '\\': {
+      if (i + 1 < format.size()) {
+        switch (format[i + 1]) {
+        case 'n': {
+          out.push_back('\n');
+          i++;
+          break;
+        }
+        case 't': {
+          out.push_back('\t');
+          i++;
+          break;
+        }
+        case '\\': {
+          out.push_back('\\');
+          i++;
+          break;
+        }
+        default: {
+          return vm_error(
+              std::format("unknown escape sequence \\{}", format[i + 1]),
+              location);
+        }
+        }
+        break;
+      }
+      break;
+    }
+    default: {
       out.push_back(format[i]);
-      continue;
     }
-
-    if (i + 1 < format.size() && format[i + 1] == '%') {
-      out.push_back('%');
-      ++i;
-      continue;
     }
-
-    if (arg_index >= args.size()) {
-      return vm_error("not enough arguments for print format", location);
-    }
-    out += vm_write_type(vm, args[arg_index]);
-    ++arg_index;
   }
-
   if (arg_index < args.size()) {
-    return vm_error("too many arguments for print format", location);
+    return vm_error(
+        std::format("too many arguments for print format have {} got {}",
+                    args.size(), arg_index),
+        location);
   }
-
   std::cout << out;
   if (newline) {
     std::cout << '\n';
@@ -79,66 +113,63 @@ const VmBuiltinMap &default_vm_builtin_map() {
                           .function = [](Vm &, std::span<const VmValue> args,
                                          BytecodeSourceLocation location) {
                             if (args.size() != 1) {
-                              return vm_wrong_arity("is_number", 1,
-                                                    args.size(), location);
+                              return vm_wrong_arity("is_number", 1, args.size(),
+                                                    location);
                             }
                             return vm_success(VmValue::boolean(
                                 args.front().tag == VmValueTag::Number));
                           }});
-    map.emplace("print", VmBuiltin{.name = "print",
-                                   .arity = 1,
-                                   .variadic = true,
-                                   .function = [](Vm &vm,
-                                                  std::span<const VmValue> args,
-                                                  BytecodeSourceLocation location) {
-                                     return vm_print_format(vm, args, location,
-                                                            false);
-                                   }});
-    map.emplace("println", VmBuiltin{.name = "println",
-                                     .arity = 1,
-                                     .variadic = true,
-                                     .function = [](Vm &vm,
-                                                    std::span<const VmValue> args,
-                                                    BytecodeSourceLocation location) {
-                                       return vm_print_format(vm, args, location,
-                                                              true);
-                                     }});
+    map.emplace("print",
+                VmBuiltin{.name = "print",
+                          .arity = 1,
+                          .variadic = true,
+                          .function = [](Vm &vm, std::span<const VmValue> args,
+                                         BytecodeSourceLocation location) {
+                            return vm_print_format(vm, args, location, false);
+                          }});
+    map.emplace("println",
+                VmBuiltin{.name = "println",
+                          .arity = 1,
+                          .variadic = true,
+                          .function = [](Vm &vm, std::span<const VmValue> args,
+                                         BytecodeSourceLocation location) {
+                            return vm_print_format(vm, args, location, true);
+                          }});
     map.emplace("read_to_string",
                 VmBuiltin{.name = "read_to_string",
                           .arity = 1,
-                          .function = [](Vm &vm,
-                                         std::span<const VmValue> args,
+                          .function = [](Vm &vm, std::span<const VmValue> args,
                                          BytecodeSourceLocation location) {
                             if (args.size() != 1) {
                               return vm_wrong_arity("read_to_string", 1,
                                                     args.size(), location);
                             }
-                            return vm_read_to_string(vm, args.front(), location);
+                            return vm_read_to_string(vm, args.front(),
+                                                     location);
                           }});
-    map.emplace("trace", VmBuiltin{.name = "trace",
-                                   .arity = 1,
-                                   .function = [](Vm &vm,
-                                                  std::span<const VmValue> args,
-                                                  BytecodeSourceLocation location) {
-                                     if (args.size() != 1) {
-                                       return vm_wrong_arity(
-                                           "trace", 1, args.size(), location);
-                                     }
-                                     return vm_write_value(vm, args.front(),
-                                                           location.line, true);
-                                   }});
-    map.emplace("write", VmBuiltin{.name = "write",
-                                   .arity = 1,
-                                   .function = [](Vm &vm,
-                                                  std::span<const VmValue> args,
-                                                  BytecodeSourceLocation location) {
-                                     if (args.size() != 1) {
-                                       return vm_wrong_arity(
-                                           "write", 1, args.size(), location);
-                                     }
-                                     return vm_write_value(vm, args.front(),
-                                                           std::nullopt, true);
-                                   }});
+    map.emplace("trace",
+                VmBuiltin{.name = "trace",
+                          .arity = 1,
+                          .function = [](Vm &vm, std::span<const VmValue> args,
+                                         BytecodeSourceLocation location) {
+                            if (args.size() != 1) {
+                              return vm_wrong_arity("trace", 1, args.size(),
+                                                    location);
+                            }
+                            return vm_write_value(vm, args.front(),
+                                                  location.line, true);
+                          }});
+    map.emplace(
+        "write",
+        VmBuiltin{.name = "write",
+                  .arity = 1,
+                  .function = [](Vm &vm, std::span<const VmValue> args,
+                                 BytecodeSourceLocation location) {
+                    if (args.size() != 1) {
+                      return vm_wrong_arity("write", 1, args.size(), location);
+                    }
+                    return vm_write_value(vm, args.front(), std::nullopt, true);
+                  }});
     return map;
   }();
   return builtins;

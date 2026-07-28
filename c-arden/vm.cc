@@ -93,20 +93,20 @@ VmResult vm_read_to_string(Vm &vm, const VmValue &value,
     return vm_error("read_to_string file could not be read", location);
   }
 
-  std::ostringstream out;
-  out << file.rdbuf();
-  auto contents = out.str();
-  auto string_ref = allocate_string(vm.gc, contents);
+  std::stringstream buffer;
+  buffer << file.rdbuf();
+  file.close();
+  auto string_ref = allocate_string(vm.gc, buffer.str());
 
   if (!string_ref.has_value()) {
-    return vm_error("string in read_to_string could not be allocated", location);
+    return vm_error("string in read_to_string could not be allocated",
+                    location);
   }
 
   auto vm_return_value = VmValue::string(string_ref.value());
 
   return vm_success(std::move(vm_return_value));
 }
-
 
 Vm make_vm(const BytecodeProgram &program, VmGlobals globals,
            VmBuiltins builtins) {
@@ -456,7 +456,7 @@ VmResult vm_dup(Vm &vm, const Instruction &instruction) {
 }
 
 VmResult vm_call_builtin(Vm &vm, const Chunk &,
-                          const Instruction &instruction) {
+                         const Instruction &instruction) {
   auto function_index = instruction.operand;
   auto args_count = instruction.operand2;
 
